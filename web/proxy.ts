@@ -8,6 +8,7 @@ export async function proxy(request: NextRequest) {
   if (!url || !/^https?:\/\//.test(url) || url.includes('your-project') || !key || key.includes('your-publishable-key')) {
     return response
   }
+
   const supabase = createServerClient(
     url,
     key,
@@ -24,19 +25,22 @@ export async function proxy(request: NextRequest) {
     }
   )
 
-  const protectedRoutes = ['/profile', '/admin']
+  const protectedRoutes = ['/administrator', '/manager', '/inventory', '/client', '/profile', '/admin']
   const isProtected = protectedRoutes.some((path) => request.nextUrl.pathname.startsWith(path))
+
   if (isProtected) {
     const { data } = await supabase.auth.getClaims()
     if (!data?.claims) {
-      const url = request.nextUrl.clone()
-      url.pathname = '/login'
-      url.searchParams.set('next', request.nextUrl.pathname)
-      return NextResponse.redirect(url)
+      const loginUrl = request.nextUrl.clone()
+      loginUrl.pathname = '/login'
+      loginUrl.searchParams.set('next', `${request.nextUrl.pathname}${request.nextUrl.search}`)
+      return NextResponse.redirect(loginUrl)
     }
   }
 
   return response
 }
 
-export const config = { matcher: ['/profile/:path*', '/admin/:path*'] }
+export const config = {
+  matcher: ['/administrator/:path*', '/manager/:path*', '/inventory/:path*', '/client/:path*', '/profile/:path*', '/admin/:path*'],
+}

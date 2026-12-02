@@ -3,6 +3,7 @@
 import { revalidatePath } from 'next/cache'
 import { redirect } from 'next/navigation'
 import { createClient } from '@/lib/supabase/server'
+import { normalizeRole } from '@/lib/auth/roles'
 
 async function authenticatedUser() {
   const supabase = await createClient()
@@ -11,12 +12,12 @@ async function authenticatedUser() {
   return { supabase, userId: data.claims.sub as string }
 }
 
-async function requireAdmin() {
+async function requireManager() {
   const auth = await authenticatedUser()
   if (!auth) return null
   const { supabase, userId } = auth
   const { data: profile } = await supabase.from('profiles').select('role').eq('id', userId).single()
-  if (profile?.role !== 'admin') return null
+  if (normalizeRole(profile?.role) !== 'manager') return null
   return { supabase, userId }
 }
 
@@ -132,8 +133,9 @@ export async function createReceiptSignedUrl(reservationId: number) {
   if (error || !reservation?.receipt_url) return { error: 'No authorized receipt is available.' }
 
   const { data: profile } = await auth.supabase.from('profiles').select('role').eq('id', auth.userId).single()
-  const isAdmin = profile?.role === 'admin'
-  if (!isAdmin && !reservation.receipt_url.startsWith(`${auth.userId}/`)) return { error: 'This receipt is not available to you.' }
+  const role = normalizeRole(profile?.role)
+  const isManager = role === 'manager'
+  if (!isManager && !reservation.receipt_url.startsWith(`${auth.userId}/`)) return { error: 'This receipt is not available to you.' }
 
   const { data: signed, error: signedError } = await auth.supabase
     .storage
@@ -170,7 +172,7 @@ export async function submitReservationPayment(input: {
   if (input.receiptPath && !input.receiptPath.startsWith(`${auth.userId}/payments/`)) return { error: 'Invalid payment proof location.' }
 
   const { data: profile } = await auth.supabase.from('profiles').select('role').eq('id', auth.userId).single()
-  if (profile?.role !== 'customer') return { error: 'Customer authorization required.' }
+  if (normalizeRole(profile?.role) !== 'client') return { error: 'Client authorization required.' }
 
   const { data, error } = await auth.supabase.rpc('submit_reservation_payment', {
     p_reservation_id: input.reservationId,
@@ -193,7 +195,7 @@ export async function removeUnreferencedPaymentProof(receiptPath: string) {
   if (!auth) return { error: 'Please log in again before cleaning up payment proof.' }
 
   const { data: profile } = await auth.supabase.from('profiles').select('role').eq('id', auth.userId).single()
-  if (profile?.role !== 'customer') return { error: 'Customer authorization required.' }
+  if (normalizeRole(profile?.role) !== 'client') return { error: 'Client authorization required.' }
 
   const expectedPrefix = `${auth.userId}/payments/`
   if (!receiptPath.startsWith(expectedPrefix)) return { error: 'Invalid payment proof location.' }
@@ -225,7 +227,7 @@ function escapeDocumentText(value: unknown) {
 }
 
 async function createVerifiedPaymentAcknowledgment(paymentId: number) {
-  const admin = await requireAdmin()
+  const admin = await requireManager()
   if (!admin) return { error: 'Administrator authorization required.' }
 
   const { data: payment, error: paymentError } = await admin.supabase
@@ -313,13 +315,13 @@ export async function verifyReservationPayment(input: {
   decision: 'verified' | 'rejected'
   reason: string
 }) {
-  const admin = await requireAdmin()
-  if (!admin) return { error: 'Administrator authorization required.' }
+  const manager = await requireManager()
+  if (!manager) return { error: 'Manager authorization required.' }
   if (!Number.isInteger(input.paymentId) || input.paymentId < 1) return { error: 'Invalid payment.' }
   if (!['verified', 'rejected'].includes(input.decision)) return { error: 'Invalid payment decision.' }
   if (input.reason.trim().length < 3) return { error: 'Enter a reason of at least 3 characters.' }
 
-  const { error } = await admin.supabase.rpc('verify_reservation_payment', {
+  const { error } = await manager.supabase.rpc('verify_reservation_payment', {
     p_payment_id: input.paymentId,
     p_decision: input.decision,
     p_reason: input.reason.trim(),
@@ -349,14 +351,14 @@ export async function recordAdminReservationPayment(input: {
   reason: string
   requestKey: string
 }) {
-  const admin = await requireAdmin()
-  if (!admin) return { error: 'Administrator authorization required.' }
+  const manager = await requireManager()
+  if (!manager) return { error: 'Manager authorization required.' }
   if (!Number.isInteger(input.reservationId) || input.reservationId < 1) return { error: 'Choose a valid reservation.' }
   if (!validRequestKey(input.requestKey)) return { error: 'The payment request could not be validated. Please try again.' }
   if (input.referenceNumber.length > 100) return { error: 'Payment reference numbers must be 100 characters or fewer.' }
   if (input.reason.trim().length < 3) return { error: 'Enter a reason of at least 3 characters.' }
 
-  const { data, error } = await admin.supabase.rpc('record_admin_reservation_payment', {
+  const { data, error } = await manager.supabase.rpc('record_admin_reservation_payment', {
     p_reservation_id: input.reservationId,
     p_amount: input.paymentType === 'balance_payment' ? input.amount : null,
     p_payment_type: input.paymentType,
@@ -369,12 +371,12 @@ export async function recordAdminReservationPayment(input: {
 
   const acknowledgment = await createVerifiedPaymentAcknowledgment(data as number)
   if ('error' in acknowledgment) {
-    revalidatePath('/admin')
-    revalidatePath('/profile')
+    revalidatePath('/manager')
+    revalidatePath('/client')
     return acknowledgment
   }
-  revalidatePath('/admin')
-  revalidatePath('/profile')
+  revalidatePath('/manager')
+  revalidatePath('/client')
   return { success: true, paymentId: data as number }
 }
 
@@ -383,7 +385,8 @@ export async function createPaymentAcknowledgmentSignedUrl(paymentId: number) {
   if (!auth) return { error: 'Please log in again.' }
 
   const { data: profile } = await auth.supabase.from('profiles').select('role').eq('id', auth.userId).single()
-  if (profile?.role !== 'customer' && profile?.role !== 'admin') return { error: 'Account authorization required.' }
+  const role = normalizeRole(profile?.role)
+  if (role !== 'client' && role !== 'manager') return { error: 'Account authorization required.' }
 
   const { data: payment, error } = await auth.supabase
     .from('reservation_payments')
@@ -402,17 +405,17 @@ export async function createPaymentAcknowledgmentSignedUrl(paymentId: number) {
 }
 
 export async function createPaymentProofSignedUrl(paymentId: number) {
-  const admin = await requireAdmin()
-  if (!admin) return { error: 'Administrator authorization required.' }
+  const manager = await requireManager()
+  if (!manager) return { error: 'Manager authorization required.' }
 
-  const { data: payment, error } = await admin.supabase
+  const { data: payment, error } = await manager.supabase
     .from('reservation_payments')
     .select('receipt_path')
     .eq('id', paymentId)
     .single()
   if (error || !payment?.receipt_path) return { error: 'No payment proof is available.' }
 
-  const { data: signed, error: signedError } = await admin.supabase.storage
+  const { data: signed, error: signedError } = await manager.supabase.storage
     .from('payment-receipts')
     .createSignedUrl(payment.receipt_path, 300)
   if (signedError || !signed?.signedUrl) return { error: 'The payment proof could not be opened.' }
@@ -420,47 +423,48 @@ export async function createPaymentProofSignedUrl(paymentId: number) {
 }
 
 export async function regeneratePaymentAcknowledgment(paymentId: number) {
-  const admin = await requireAdmin()
-  if (!admin) return { error: 'Administrator authorization required.' }
+  const manager = await requireManager()
+  if (!manager) return { error: 'Manager authorization required.' }
   if (!Number.isInteger(paymentId) || paymentId < 1) return { error: 'Invalid payment.' }
   const result = await createVerifiedPaymentAcknowledgment(paymentId)
   if ('error' in result) return result
-  revalidatePath('/admin')
-  revalidatePath('/profile')
+  revalidatePath('/manager')
+  revalidatePath('/client')
   return { success: true }
 }
 
 export async function updateReservationStatus(reservationId: number, status: 'pending' | 'approved' | 'rejected') {
-  const admin = await requireAdmin()
-  if (!admin) return { error: 'Administrator authorization required.' }
+  const manager = await requireManager()
+  if (!manager) return { error: 'Manager authorization required.' }
   if (!['pending', 'approved', 'rejected'].includes(status)) return { error: 'Invalid reservation status.' }
 
-  const { error } = await admin.supabase
-    .from('reservations')
-    .update({ status })
-    .eq('id', reservationId)
+  const { error } = await manager.supabase.rpc('manage_reservation_status', {
+    p_reservation_id: reservationId,
+    p_status: status,
+    p_reason: status === 'rejected' ? 'Reservation rejected by Manager.' : null,
+    p_expected_end_time: null,
+  })
 
   if (error) return { error: 'The reservation status could not be updated.' }
-  revalidatePath('/admin')
-  revalidatePath('/profile')
+  revalidatePath('/manager')
+  revalidatePath('/client')
   return { success: true }
 }
 
 export async function updatePaymentStatus(reservationId: number, paymentStatus: 'unpaid' | 'pending_verification' | 'paid' | 'rejected') {
-  const admin = await requireAdmin()
-  if (!admin) return { error: 'Administrator authorization required.' }
+  const manager = await requireManager()
+  if (!manager) return { error: 'Manager authorization required.' }
   if (!['unpaid', 'pending_verification', 'paid', 'rejected'].includes(paymentStatus)) return { error: 'Invalid payment status.' }
-
   if (!Number.isInteger(reservationId) || reservationId < 1) return { error: 'Invalid reservation.' }
 
-  const { data: reservation, error: reservationError } = await admin.supabase
+  const { data: reservation, error: reservationError } = await manager.supabase
     .from('reservations')
     .select('total, payment_status, receipt_url')
     .eq('id', reservationId)
     .single()
   if (reservationError || !reservation) return { error: 'Reservation not found.' }
 
-  const { data: ledgerPayments, error: ledgerError } = await admin.supabase
+  const { data: ledgerPayments, error: ledgerError } = await manager.supabase
     .from('reservation_payments')
     .select('amount, status')
     .eq('reservation_id', reservationId)
@@ -470,47 +474,39 @@ export async function updatePaymentStatus(reservationId: number, paymentStatus: 
 
   if (ledgerUnavailable) {
     if (paymentStatus === 'rejected') {
-      const { error } = await admin.supabase
-        .from('reservations')
-        .update({ payment_status: paymentStatus })
-        .eq('id', reservationId)
-      if (error) return { error: 'The legacy receipt could not be rejected.' }
+      const { error } = await manager.supabase.rpc('reject_legacy_reservation_receipt', { p_reservation_id: reservationId })
+      if (error) return { error: error.message || 'The legacy receipt could not be rejected.' }
     } else if (paymentStatus === 'paid' && reservation.payment_status !== 'paid') {
-      const { error } = await admin.supabase
-        .from('reservations')
-        .update({ payment_status: paymentStatus })
-        .eq('id', reservationId)
+      const { error } = await manager.supabase.rpc('mark_legacy_reservation_paid', {
+        p_reservation_id: reservationId,
+        p_reason: 'Manager confirmed legacy payment received.',
+      })
       if (error) return { error: 'The legacy payment status could not be updated.' }
     } else {
       return { error: 'Only legacy paid records and pending receipt rejections can use this status action.' }
     }
   } else {
-    const records = ledgerPayments || []
+    const records = (ledgerPayments || []) as Array<{ amount: number; status: string }>
     const verifiedTotal = records
       .filter((payment) => payment.status === 'verified')
       .reduce((sum, payment) => sum + Number(payment.amount), 0)
 
     if (paymentStatus === 'paid') {
       if (reservation.payment_status === 'paid' && records.length === 0) return { success: true }
-      if (verifiedTotal < Number(reservation.total)) {
-        return { error: 'A reservation can only be marked paid when verified ledger payments cover its total.' }
-      }
+      if (verifiedTotal < Number(reservation.total)) return { error: 'A reservation can only be marked paid when verified ledger payments cover its total.' }
       return { error: 'Ledger payment verification updates the reservation status automatically; direct paid-status changes are disabled.' }
-    } else if (paymentStatus === 'rejected') {
+    }
+    if (paymentStatus === 'rejected') {
       if (records.length > 0) return { error: 'Use the payment ledger to reject ledger-backed payments.' }
-      if (reservation.payment_status !== 'pending_verification' || !reservation.receipt_url) {
-        return { error: 'Only a pending legacy receipt can be rejected here.' }
-      }
-      const { error } = await admin.supabase.rpc('reject_legacy_reservation_receipt', {
-        p_reservation_id: reservationId,
-      })
+      if (reservation.payment_status !== 'pending_verification' || !reservation.receipt_url) return { error: 'Only a pending legacy receipt can be rejected here.' }
+      const { error } = await manager.supabase.rpc('reject_legacy_reservation_receipt', { p_reservation_id: reservationId })
       if (error) return { error: error.message || 'The legacy receipt could not be rejected.' }
     } else {
       return { error: 'Payment statuses are managed by the payment ledger.' }
     }
   }
 
-  revalidatePath('/admin')
-  revalidatePath('/profile')
+  revalidatePath('/manager')
+  revalidatePath('/client')
   return { success: true }
 }

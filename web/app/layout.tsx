@@ -1,7 +1,6 @@
 import type { Metadata } from "next";
 import "./globals.css";
-import Header from "@/components/Header";
-import Footer from "@/components/Footer";
+import RootShell from "@/components/RootShell";
 
 export const metadata: Metadata = {
   title: "Roberto's Place | Party Venue & Catering",
@@ -13,9 +12,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
     <html lang="en">
       <body>
-        <Header />
-        <main>{children}</main>
-        <Footer />
+        <RootShell>{children}</RootShell>
       </body>
     </html>
   );
