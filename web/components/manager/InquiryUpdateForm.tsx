@@ -11,6 +11,7 @@ export default function InquiryUpdateForm({ inquiryId, status, notes }: { inquir
   const [reason, setReason] = useState('')
   const [message, setMessage] = useState('')
   const [error, setError] = useState('')
+  const [response, setResponse] = useState('')
   const [pending, startTransition] = useTransition()
 
   return (
@@ -19,7 +20,7 @@ export default function InquiryUpdateForm({ inquiryId, status, notes }: { inquir
       setError('')
       setMessage('')
       startTransition(async () => {
-        const result = await managerUpdateInquiry({ inquiryId, status: nextStatus, internalNotes, reason })
+        const result = await managerUpdateInquiry({ inquiryId, status: nextStatus, internalNotes, response, reason })
         if ('error' in result) setError(result.error)
         else setMessage('Inquiry updated.')
       })
@@ -30,6 +31,8 @@ export default function InquiryUpdateForm({ inquiryId, status, notes }: { inquir
       <textarea id={`inquiry-notes-${inquiryId}`} value={internalNotes} onChange={(event) => setInternalNotes(event.target.value)} maxLength={3000} disabled={pending} />
       <label htmlFor={`inquiry-reason-${inquiryId}`}>Status reason</label>
       <input id={`inquiry-reason-${inquiryId}`} value={reason} onChange={(event) => setReason(event.target.value)} maxLength={500} disabled={pending} />
+      <label htmlFor={`inquiry-response-${inquiryId}`}>Official response</label>
+      <input id={`inquiry-response-${inquiryId}`} value={response} onChange={(event) => setResponse(event.target.value)} maxLength={500} disabled={pending} />
       {error ? <p className="manager-error" role="alert">{error}</p> : null}
       {message ? <p className="manager-success" role="status">{message}</p> : null}
       <button type="submit" className="manager-primary-button" disabled={pending}>{pending ? 'Saving…' : 'Update inquiry'}</button>

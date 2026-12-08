@@ -1,18 +1,10 @@
 import assert from 'node:assert/strict'
 import crypto from 'node:crypto'
-import fs from 'node:fs'
 import { spawnSync } from 'node:child_process'
 import { createClient } from '@supabase/supabase-js'
+import { assertLocalSupabaseSafety } from './helpers/local-supabase-safety.mjs'
 
-const envText = fs.readFileSync('.env.local', 'utf8')
-const readEnv = (name) => {
-  const match = envText.match(new RegExp(`^${name}=(.*)$`, 'm'))
-  if (!match) throw new Error(`Missing ${name}`)
-  return match[1].replace(/^['"]|['"]$/g, '')
-}
-
-const url = readEnv('NEXT_PUBLIC_SUPABASE_URL')
-const publishableKey = readEnv('NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY')
+const { apiUrl: url, publishableKey, databaseContainer } = await assertLocalSupabaseSafety()
 const runId = crypto.randomUUID().slice(0, 8)
 const password = `Phase7-${crypto.randomUUID()}!`
 const roles = {
@@ -27,7 +19,7 @@ const makeSession = () => createClient(url, publishableKey, {
   auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
 })
 const runPsql = (sql) => {
-  const result = spawnSync('docker', ['exec', '-i', 'supabase_db_web', 'psql', '-U', 'postgres', '-d', 'postgres', '-v', 'ON_ERROR_STOP=1'], {
+  const result = spawnSync('docker', ['exec', '-i', databaseContainer, 'psql', '-U', 'postgres', '-d', 'postgres', '-v', 'ON_ERROR_STOP=1'], {
     input: sql,
     encoding: 'utf8',
     timeout: 120000,
@@ -45,34 +37,6 @@ const expectError = (result, message) => {
 const getStock = async (client, itemId) => {
   const row = ok(await client.from('inventory_items').select('stock_quantity').eq('id', itemId).single(), 'Read inventory stock')
   return Number(row.stock_quantity)
-}
-
-const cleanup = () => {
-  const ids = Object.values(users).map((user) => `'${user.id}'`).join(',')
-  const emails = Object.values(roles).map((email) => `'${email}'`).join(',')
-  runPsql(`
-    begin;
-    alter table public.inventory_movements disable trigger inventory_movements_append_only;
-    alter table public.reservation_inventory_usage disable trigger reservation_usage_append_only;
-    alter table public.inventory_allocation_history disable trigger inventory_allocation_history_append_only;
-    alter table public.equipment_return_history disable trigger equipment_return_history_append_only;
-    delete from public.inventory_allocation_history where allocation_id in (select id from public.reservation_inventory_allocations where item_id in (select id from public.inventory_items where name like 'PHASE7-${runId}-%'));
-    delete from public.equipment_return_history where assignment_id in (select id from public.equipment_assignments where item_id in (select id from public.inventory_items where name like 'PHASE7-${runId}-%'));
-    delete from public.reservation_inventory_usage where item_id in (select id from public.inventory_items where name like 'PHASE7-${runId}-%');
-    delete from public.inventory_movements where item_id in (select id from public.inventory_items where name like 'PHASE7-${runId}-%');
-    delete from public.equipment_assignments where item_id in (select id from public.inventory_items where name like 'PHASE7-${runId}-%');
-    delete from public.reservation_inventory_allocations where item_id in (select id from public.inventory_items where name like 'PHASE7-${runId}-%');
-    delete from public.inventory_items where name like 'PHASE7-${runId}-%';
-    delete from public.inventory_categories where name='PHASE7-${runId}-category';
-    delete from public.reservations where event_type like 'PHASE7_${runId}_%';
-    ${ids ? `delete from auth.users where id in (${ids});` : ''}
-    delete from auth.users where email in (${emails});
-    alter table public.inventory_movements enable trigger inventory_movements_append_only;
-    alter table public.reservation_inventory_usage enable trigger reservation_usage_append_only;
-    alter table public.inventory_allocation_history enable trigger inventory_allocation_history_append_only;
-    alter table public.equipment_return_history enable trigger equipment_return_history_append_only;
-    commit;
-  `)
 }
 
 try {
@@ -252,5 +216,5 @@ try {
 
   console.log(JSON.stringify({ passed: matrix.length, checks: matrix }, null, 2))
 } finally {
-  cleanup()
+  // The isolated acceptance project retains fixtures and history until it is discarded.
 }

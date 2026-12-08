@@ -1,11 +1,9 @@
-import fs from 'node:fs'
 import crypto from 'node:crypto'
 import { spawnSync } from 'node:child_process'
 import { createClient } from '@supabase/supabase-js'
+import { assertLocalSupabaseSafety } from './helpers/local-supabase-safety.mjs'
 
-const envText = fs.readFileSync('.env.local','utf8')
-const readEnv=(name)=>{const m=envText.match(new RegExp(`^${name}=(.*)$`,'m'));return m?m[1].replace(/^['"]|['"]$/g,''):null}
-const url=readEnv('NEXT_PUBLIC_SUPABASE_URL'), key=readEnv('NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY')
+const { apiUrl: url, publishableKey: key, databaseContainer } = await assertLocalSupabaseSafety()
 const runId=crypto.randomUUID().slice(0,8), password=`Phase6-${crypto.randomUUID()}!`
 const roleEmails={administrator:`phase6-admin-${runId}@local.test`,manager:`phase6-manager-${runId}@local.test`,inventory:`phase6-inventory-${runId}@local.test`,clientA:`phase6-client-a-${runId}@local.test`,clientB:`phase6-client-b-${runId}@local.test`}
 const make=()=>createClient(url,key,{auth:{persistSession:false,autoRefreshToken:false,detectSessionInUrl:false}})
@@ -13,23 +11,7 @@ const matrix=[]
 const record=(role,operation,expected,actual,pass)=>matrix.push({role,operation,expected,actual,pass})
 let users={}, proofPathA, reservationA, reservationB, inquiryA, paymentA
 
-const runPsql=(sql)=>{const r=spawnSync('docker',['exec','-i','supabase_db_web','psql','-U','postgres','-d','postgres','-v','ON_ERROR_STOP=1'],{input:sql,encoding:'utf8',timeout:120000});if(r.status!==0)throw new Error(r.stderr||r.stdout)}
-
-const cleanup=()=>{const ids=Object.values(users).filter(Boolean).map(u=>`'${u.id}'`).join(',');runPsql(`begin;
- alter table public.inquiry_status_history disable trigger inquiry_status_history_append_only;
- alter table public.reservation_status_history disable trigger reservation_status_history_append_only;
- alter table public.reservation_payment_audit disable trigger reservation_payment_audit_append_only;
- delete from public.inquiry_status_history where inquiry_id in (select id from public.inquiries where email like '%${runId}%');
- delete from public.inquiries where email like '%${runId}%';
- delete from public.reservation_status_history where reservation_id in (select id from public.reservations where event_type like 'PHASE6_%_${runId}');
- delete from public.reservation_payment_audit where reservation_id in (select id from public.reservations where event_type like 'PHASE6_%_${runId}');
- delete from public.reservation_payments where reservation_id in (select id from public.reservations where event_type like 'PHASE6_%_${runId}');
- delete from public.reservations where event_type like 'PHASE6_%_${runId}';
- alter table public.inquiry_status_history enable trigger inquiry_status_history_append_only;
- alter table public.reservation_status_history enable trigger reservation_status_history_append_only;
- alter table public.reservation_payment_audit enable trigger reservation_payment_audit_append_only;
- ${ids?`delete from auth.users where id in (${ids});`:''}
- delete from auth.users where email like 'phase6-%@local.test'; commit;`) }
+const runPsql=(sql)=>{const r=spawnSync('docker',['exec','-i',databaseContainer,'psql','-U','postgres','-d','postgres','-v','ON_ERROR_STOP=1'],{input:sql,encoding:'utf8',timeout:120000});if(r.status!==0)throw new Error(r.stderr||r.stdout)}
 
 try{
  for(const [key,email] of Object.entries(roleEmails)){const c=make();const s=await c.auth.signUp({email,password,options:{data:{full_name:`Phase6 ${key}`}}});if(s.error||!s.data.user)throw new Error(`User setup failed: ${key}`);users[key]={id:s.data.user.id,client:c}}
@@ -137,4 +119,4 @@ try{
 
  console.log(JSON.stringify(matrix,null,2))
  if(matrix.some(row=>!row.pass))process.exitCode=2
-}catch(error){console.error(error instanceof Error?error.message:'Unknown verification error');process.exitCode=1}finally{cleanup()}
+}catch(error){console.error(error instanceof Error?error.message:'Unknown verification error');process.exitCode=1}

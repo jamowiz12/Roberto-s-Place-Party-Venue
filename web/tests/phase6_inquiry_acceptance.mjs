@@ -1,14 +1,12 @@
-import fs from 'node:fs'
 import crypto from 'node:crypto'
 import { spawnSync } from 'node:child_process'
 import { createClient } from '@supabase/supabase-js'
+import { assertLocalSupabaseSafety } from './helpers/local-supabase-safety.mjs'
 
-const envText=fs.readFileSync('.env.local','utf8')
-const read=(n)=>{const m=envText.match(new RegExp(`^${n}=(.*)$`,'m'));return m?m[1].replace(/^['"]|['"]$/g,''):null}
-const url=read('NEXT_PUBLIC_SUPABASE_URL'),key=read('NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY')
+const { apiUrl: url, publishableKey: key, databaseContainer } = await assertLocalSupabaseSafety()
 const runId=crypto.randomUUID().slice(0,8),password=`Inquiry-${crypto.randomUUID()}!`
 const make=()=>createClient(url,key,{auth:{persistSession:false,autoRefreshToken:false,detectSessionInUrl:false}})
-const psql=(sql)=>{const r=spawnSync('docker',['exec','-i','supabase_db_web','psql','-U','postgres','-d','postgres','-v','ON_ERROR_STOP=1'],{input:sql,encoding:'utf8',timeout:120000});if(r.status!==0)throw new Error(r.stderr||r.stdout)}
+const psql=(sql)=>{const r=spawnSync('docker',['exec','-i',databaseContainer,'psql','-U','postgres','-d','postgres','-v','ON_ERROR_STOP=1'],{input:sql,encoding:'utf8',timeout:120000});if(r.status!==0)throw new Error(r.stderr||r.stdout)}
 let ids={}
 try{
  const cA=make(),cB=make()
@@ -28,9 +26,4 @@ try{
  console.log(JSON.stringify({role:'Client',operation:'own inquiry read',expected:'Allowed',actual:ownRead?'Allowed':'Denied',pass:ownRead}))
  console.log(JSON.stringify({role:'Client',operation:'another client inquiry read',expected:'Denied',actual:crossRead?'Denied':'Unexpected success',pass:crossRead}))
  if(!ownRead||!crossRead)process.exitCode=2
-}catch(e){console.error(e instanceof Error?e.message:'Unknown error');process.exitCode=1}finally{if(ids.a||ids.b)psql(`begin;
- alter table public.inquiry_status_history disable trigger inquiry_status_history_append_only;
- delete from public.inquiry_status_history where inquiry_id in (select id from public.inquiries where email like '%${runId}%');
- delete from public.inquiries where email like '%${runId}%';
- alter table public.inquiry_status_history enable trigger inquiry_status_history_append_only;
- delete from auth.users where id in (${ids.a?`'${ids.a}'`:"''::uuid"},${ids.b?`'${ids.b}'`:"''::uuid"}); commit;`) }
+}catch(e){console.error(e instanceof Error?e.message:'Unknown error');process.exitCode=1}

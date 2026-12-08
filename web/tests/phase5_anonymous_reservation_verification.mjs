@@ -1,21 +1,15 @@
-import fs from 'node:fs'
 import crypto from 'node:crypto'
 import { spawnSync } from 'node:child_process'
 import { createClient } from '@supabase/supabase-js'
+import { assertLocalSupabaseSafety } from './helpers/local-supabase-safety.mjs'
 
-const envText = fs.readFileSync('.env.local', 'utf8')
-const readEnv = (name) => {
-  const match = envText.match(new RegExp(`^${name}=(.*)$`, 'm'))
-  return match ? match[1].replace(/^['"]|['"]$/g, '') : null
-}
-const url = readEnv('NEXT_PUBLIC_SUPABASE_URL')
-const key = readEnv('NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY')
+const { apiUrl: url, publishableKey: key, databaseContainer } = await assertLocalSupabaseSafety()
 const runId = crypto.randomUUID().slice(0, 8)
 const email = `phase5-anon-${runId}@local.test`
 const password = `Phase5-${crypto.randomUUID()}!`
 
 const runPsql = (sql) => {
-  const result = spawnSync('docker', ['exec', '-i', 'supabase_db_web', 'psql', '-U', 'postgres', '-d', 'postgres', '-v', 'ON_ERROR_STOP=1'], { input: sql, encoding: 'utf8', timeout: 120000 })
+  const result = spawnSync('docker', ['exec', '-i', databaseContainer, 'psql', '-U', 'postgres', '-d', 'postgres', '-v', 'ON_ERROR_STOP=1'], { input: sql, encoding: 'utf8', timeout: 120000 })
   if (result.status !== 0) throw new Error(result.stderr || result.stdout)
 }
 
@@ -44,10 +38,6 @@ try {
 } catch (error) {
   console.error(error instanceof Error ? error.message : 'Unknown verification error')
   process.exitCode = 1
-} finally {
-  if (userId) {
-    runPsql(`begin; delete from public.reservations where event_type like 'PHASE5_ANON_${runId}'; delete from auth.users where id='${userId}'; commit;`)
-  }
 }
 
 function makeSession() {
@@ -55,7 +45,7 @@ function makeSession() {
 }
 
 function runPsqlResult(sql) {
-  const result = spawnSync('docker', ['exec', 'supabase_db_web', 'psql', '-U', 'postgres', '-d', 'postgres', '-Atc', sql], { encoding: 'utf8', timeout: 120000 })
+  const result = spawnSync('docker', ['exec', databaseContainer, 'psql', '-U', 'postgres', '-d', 'postgres', '-Atc', sql], { encoding: 'utf8', timeout: 120000 })
   if (result.status !== 0) throw new Error(result.stderr || result.stdout)
   return result.stdout
 }

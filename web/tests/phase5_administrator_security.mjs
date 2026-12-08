@@ -1,18 +1,12 @@
-import fs from 'node:fs'
 import crypto from 'node:crypto'
 import { spawnSync } from 'node:child_process'
 import { createClient } from '@supabase/supabase-js'
+import { assertLocalSupabaseSafety } from './helpers/local-supabase-safety.mjs'
 
-const envText = fs.readFileSync('.env.local', 'utf8')
-const readEnv = (name) => {
-  const match = envText.match(new RegExp(`^${name}=(.*)$`, 'm'))
-  return match ? match[1].replace(/^['"]|['"]$/g, '') : null
-}
-const url = readEnv('NEXT_PUBLIC_SUPABASE_URL')
-const publishableKey = readEnv('NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY')
+const { apiUrl: url, publishableKey, databaseContainer } = await assertLocalSupabaseSafety()
 
 const runPsql = (sql) => {
-  const result = spawnSync('docker', ['exec', '-i', 'supabase_db_web', 'psql', '-U', 'postgres', '-d', 'postgres', '-v', 'ON_ERROR_STOP=1'], {
+  const result = spawnSync('docker', ['exec', '-i', databaseContainer, 'psql', '-U', 'postgres', '-d', 'postgres', '-v', 'ON_ERROR_STOP=1'], {
     input: sql,
     encoding: 'utf8',
     timeout: 120000,
@@ -42,37 +36,6 @@ let users = {}
 let targetUserId
 let testReservationId
 let proofPath
-
-const cleanup = () => {
-  const ids = Object.values(users).filter(Boolean).map((u) => `'${u.id}'`).join(',')
-  const emails = Object.values(roles).map((email) => `'${email}'`).join(',')
-  runPsql(`
-    begin;
-    alter table public.role_history disable trigger role_history_append_only;
-    alter table public.reservation_status_history disable trigger reservation_status_history_append_only;
-    alter table public.reservation_payment_audit disable trigger reservation_payment_audit_append_only;
-
-    delete from public.role_history where target_user_id in (${ids || "''::uuid"}) or actor_id in (${ids || "''::uuid"});
-    delete from public.reservation_status_history where reservation_id in (
-      select id from public.reservations where event_type like 'PHASE5_%_${runId}'
-    );
-    delete from public.reservation_payment_audit where reservation_id in (
-      select id from public.reservations where event_type like 'PHASE5_%_${runId}'
-    );
-    delete from public.reservation_payments where reservation_id in (
-      select id from public.reservations where event_type like 'PHASE5_%_${runId}'
-    );
-    delete from public.reservations where event_type like 'PHASE5_%_${runId}';
-
-    alter table public.role_history enable trigger role_history_append_only;
-    alter table public.reservation_status_history enable trigger reservation_status_history_append_only;
-    alter table public.reservation_payment_audit enable trigger reservation_payment_audit_append_only;
-
-    ${ids ? `delete from auth.users where id in (${ids});` : ''}
-    delete from auth.users where email in (${emails});
-    commit;
-  `)
-}
 
 try {
   for (const [key, email] of Object.entries(roles)) {
@@ -235,6 +198,4 @@ try {
 } catch (error) {
   console.error(error instanceof Error ? error.message : 'Unknown verification error')
   process.exitCode = 1
-} finally {
-  cleanup()
 }

@@ -103,6 +103,7 @@ export async function managerUpdateInquiry(input: {
   inquiryId: number
   status: 'New' | 'In Progress' | 'Responded' | 'Closed'
   internalNotes: string
+  response?: string
   reason: string
 }): Promise<ManagerActionResult> {
   const auth = await requireAuthenticatedUser()
@@ -113,14 +114,23 @@ export async function managerUpdateInquiry(input: {
   if (!['New', 'In Progress', 'Responded', 'Closed'].includes(input.status)) return { error: 'Invalid inquiry status.' }
   if (input.internalNotes.length > 3000) return { error: 'Internal notes are too long.' }
   if (input.reason.trim().length > 500) return { error: 'The inquiry reason is too long.' }
+  if ((input.response?.length || 0) > 3000) return { error: 'The official response is too long.' }
 
-  const { error } = await auth.supabase.rpc('manager_update_inquiry', {
+  const internalUpdate = await auth.supabase.rpc('manager_update_inquiry', {
     p_inquiry_id: input.inquiryId,
     p_status: input.status,
     p_internal_notes: input.internalNotes,
     p_reason: input.reason.trim() || null,
   })
-  if (error) return { error: error.message || 'The inquiry could not be updated.' }
+  if (internalUpdate.error) return { error: internalUpdate.error.message || 'The inquiry could not be updated.' }
+
+  const responseUpdate = await auth.supabase.rpc('manager_reply_inquiry', {
+    p_inquiry_id: input.inquiryId,
+    p_status: input.status,
+    p_response: input.response?.trim() || null,
+    p_reason: input.reason.trim() || null,
+  })
+  if (responseUpdate.error) return { error: responseUpdate.error.message || 'The official response could not be saved.' }
 
   revalidatePath('/manager/inquiries')
   revalidatePath('/manager')

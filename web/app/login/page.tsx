@@ -5,6 +5,65 @@ import { useRouter, useSearchParams } from 'next/navigation'
 import { createClient } from '@/lib/supabase/client'
 import { normalizeRole, roleWorkspace } from '@/lib/auth/roles'
 
+function parseSafeRelativeDestination(value: string | null) {
+	if (!value || !value.startsWith('/') || value.startsWith('//')) return null
+	if (value.includes('\\')) return null
+	if (/[\u0000-\u001f\u007f]/.test(value)) return null
+
+	try {
+		decodeURI(value)
+		const rawPath = value.split(/[?#]/, 1)[0]
+		if (/%(?:2f|5c)/i.test(rawPath)) return null
+
+		const rawSegments = rawPath.split('/')
+		for (const rawSegment of rawSegments) {
+			const decodedSegment = decodeURIComponent(rawSegment)
+			if (decodedSegment === '.' || decodedSegment === '..') return null
+		}
+
+		const url = new URL(value, 'http://robertos-place.local')
+		if (url.origin !== 'http://robertos-place.local') return null
+		const decodedPath = decodeURIComponent(url.pathname)
+		if (decodedPath.includes('\\') || /[\u0000-\u001f\u007f]/.test(decodedPath)) return null
+		return {
+			pathname: url.pathname,
+			destination: `${url.pathname}${url.search}${url.hash}`,
+		}
+	} catch {
+		return null
+	}
+}
+
+function isExactWorkspacePath(pathname: string, workspace: '/administrator' | '/manager' | '/inventory' | '/client') {
+	return pathname === workspace || pathname.startsWith(`${workspace}/`)
+}
+
+function destinationForRole(value: string | null, role: 'administrator' | 'manager' | 'inventory' | 'client') {
+	const fallback = roleWorkspace(role)
+	const parsed = parseSafeRelativeDestination(value)
+	if (!parsed) return fallback
+
+	let suffix = ''
+	if (parsed.pathname === '/profile' || parsed.pathname.startsWith('/profile/')) {
+		if (role !== 'client') return fallback
+		suffix = parsed.pathname.slice('/profile'.length)
+		return `/client${suffix}${parsed.destination.slice(parsed.pathname.length)}`
+	}
+
+	if (parsed.pathname === '/admin' || parsed.pathname.startsWith('/admin/')) {
+		if (role !== 'administrator') return fallback
+		suffix = parsed.pathname.slice('/admin'.length)
+		return `/administrator${suffix}${parsed.destination.slice(parsed.pathname.length)}`
+	}
+
+	if (role === 'administrator' && isExactWorkspacePath(parsed.pathname, '/administrator')) return parsed.destination
+	if (role === 'manager' && isExactWorkspacePath(parsed.pathname, '/manager')) return parsed.destination
+	if (role === 'inventory' && isExactWorkspacePath(parsed.pathname, '/inventory')) return parsed.destination
+	if (role === 'client' && isExactWorkspacePath(parsed.pathname, '/client')) return parsed.destination
+
+	return fallback
+}
+
 function LoginForm() {
 	const [email, setEmail] = useState('')
 	const [password, setPassword] = useState('')
@@ -40,9 +99,7 @@ function LoginForm() {
 			}
 
 			const requested = searchParams.get('next')
-			const destination = requested && requested.startsWith('/')
-				? (requested === '/profile' ? `/client${requested.slice('/profile'.length)}` : requested === '/admin' ? '/administrator' : requested)
-				: roleWorkspace(role)
+			const destination = destinationForRole(requested, role)
 
 			router.replace(destination)
 			router.refresh()

@@ -162,10 +162,10 @@ export default function Booking() {
                 <p><strong>Date:</strong> {eventDate} at {eventTime}</p>
                 <p><strong>Booking total:</strong> ₱{total.toLocaleString('en-PH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</p>
               </div>
-              <p style={{ color: '#887E74' }}>Proceed to your profile to choose your payment amount and in-person payment method.</p>
+              <p style={{ color: '#887E74' }}>Proceed to payment to choose your payment amount and in-person payment method.</p>
               {reservationId ? (
                 <Link
-                  href={`/profile?payment=${reservationId}#reservation-${reservationId}`}
+                  href={`/client/payments?reservation=${reservationId}`}
                   className="primary"
                   style={{ display: 'inline-block', textDecoration: 'none', marginTop: 12 }}
                 >

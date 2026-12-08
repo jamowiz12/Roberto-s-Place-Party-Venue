@@ -1,34 +1,16 @@
-import fs from 'node:fs'
 import crypto from 'node:crypto'
 import { spawnSync } from 'node:child_process'
 import { createClient } from '@supabase/supabase-js'
+import { assertLocalSupabaseSafety } from './helpers/local-supabase-safety.mjs'
 
-const envText=fs.readFileSync('.env.local','utf8')
-const read=(n)=>{const m=envText.match(new RegExp(`^${n}=(.*)$`,'m'));return m?m[1].replace(/^['"]|['"]$/g,''):null}
-const url=read('NEXT_PUBLIC_SUPABASE_URL'), key=read('NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY')
+const { apiUrl: url, publishableKey: key, databaseContainer } = await assertLocalSupabaseSafety()
 const runId=crypto.randomUUID().slice(0,8),password=`Acceptance-${crypto.randomUUID()}!`
 const emails={manager:`accept-manager-${runId}@local.test`,administrator:`accept-admin-${runId}@local.test`,inventory:`accept-inventory-${runId}@local.test`,clientA:`accept-client-a-${runId}@local.test`,clientB:`accept-client-b-${runId}@local.test`}
 const make=()=>createClient(url,key,{auth:{persistSession:false,autoRefreshToken:false,detectSessionInUrl:false}})
 const matrix=[]
 const record=(role,operation,expected,actual,pass)=>matrix.push({role,operation,expected,actual,pass})
-const psql=(sql)=>{const r=spawnSync('docker',['exec','-i','supabase_db_web','psql','-U','postgres','-d','postgres','-v','ON_ERROR_STOP=1'],{input:sql,encoding:'utf8',timeout:120000});if(r.status!==0)throw new Error(r.stderr||r.stdout)}
+const psql=(sql)=>{const r=spawnSync('docker',['exec','-i',databaseContainer,'psql','-U','postgres','-d','postgres','-v','ON_ERROR_STOP=1'],{input:sql,encoding:'utf8',timeout:120000});if(r.status!==0)throw new Error(r.stderr||r.stdout)}
 let users={},reservationOne
-
-const cleanup=()=>{const ids=Object.values(users).map(u=>`'${u.id}'`).join(',');psql(`begin;
- alter table public.inquiry_status_history disable trigger inquiry_status_history_append_only;
- alter table public.reservation_status_history disable trigger reservation_status_history_append_only;
- alter table public.reservation_payment_audit disable trigger reservation_payment_audit_append_only;
- delete from public.inquiry_status_history where inquiry_id in (select id from public.inquiries where email like '%${runId}%');
- delete from public.inquiries where email like '%${runId}%';
- delete from public.reservation_status_history where reservation_id in (select id from public.reservations where event_type like 'ACCEPT_%_${runId}');
- delete from public.reservation_payment_audit where reservation_id in (select id from public.reservations where event_type like 'ACCEPT_%_${runId}');
- delete from public.reservation_payments where reservation_id in (select id from public.reservations where event_type like 'ACCEPT_%_${runId}');
- delete from public.reservations where event_type like 'ACCEPT_%_${runId}';
- alter table public.inquiry_status_history enable trigger inquiry_status_history_append_only;
- alter table public.reservation_status_history enable trigger reservation_status_history_append_only;
- alter table public.reservation_payment_audit enable trigger reservation_payment_audit_append_only;
- ${ids?`delete from auth.users where id in (${ids});`:''}
- delete from auth.users where email like 'accept-%@local.test'; commit;`) }
 
 try{
  for(const [key,email] of Object.entries(emails)){const c=make();const s=await c.auth.signUp({email,password,options:{data:{full_name:`Acceptance ${key}`}}});if(s.error||!s.data.user)throw new Error(`User setup failed: ${key}`);users[key]={id:s.data.user.id,client:c}}
@@ -106,4 +88,4 @@ try{
  // Existing role-session suite files remain available but are harnesses; report execution separately.
  console.log(JSON.stringify(matrix,null,2))
  if(matrix.some(row=>!row.pass))process.exitCode=2
-}catch(error){console.error(error instanceof Error?error.message:'Unknown acceptance error');process.exitCode=1}finally{cleanup()}
+}catch(error){console.error(error instanceof Error?error.message:'Unknown acceptance error');process.exitCode=1}

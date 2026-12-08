@@ -116,7 +116,7 @@ export async function getManagerInquiries(status = 'all', page = 1, pageSize = 2
   const safePageSize = Number.isSafeInteger(pageSize) && pageSize >= 1 && pageSize <= 100 ? pageSize : 25
   let query = auth.supabase
     .from('inquiries')
-    .select('id,submitter_user_id,full_name,email,contact_number,event_type,message,status,assigned_manager_id,internal_notes,created_at,updated_at', { count: 'exact' })
+    .select('id,submitter_user_id,full_name,email,contact_number,event_type,message,status,assigned_manager_id,internal_notes,manager_response,created_at,updated_at', { count: 'exact' })
     .order('created_at', { ascending: false })
     .range((safePage - 1) * safePageSize, safePage * safePageSize - 1)
 

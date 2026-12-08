@@ -1,20 +1,12 @@
-import fs from 'node:fs'
 import crypto from 'node:crypto'
 import { spawnSync } from 'node:child_process'
 import { createClient } from '@supabase/supabase-js'
+import { assertLocalSupabaseSafety } from './helpers/local-supabase-safety.mjs'
 
-const envText = fs.readFileSync('.env.local', 'utf8')
-const readEnv = (name) => {
-  const match = envText.match(new RegExp(`^${name}=(.*)$`, 'm'))
-  if (!match) throw new Error(`Missing ${name}`)
-  return match[1].replace(/^['"]|['"]$/g, '')
-}
-
-const url = readEnv('NEXT_PUBLIC_SUPABASE_URL')
-const publishableKey = readEnv('NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY')
+const { apiUrl: url, publishableKey, databaseContainer } = await assertLocalSupabaseSafety()
 
 const runPsql = (sql) => {
-  const result = spawnSync('docker', ['exec', '-i', 'supabase_db_web', 'psql', '-U', 'postgres', '-d', 'postgres', '-v', 'ON_ERROR_STOP=1'], {
+  const result = spawnSync('docker', ['exec', '-i', databaseContainer, 'psql', '-U', 'postgres', '-d', 'postgres', '-v', 'ON_ERROR_STOP=1'], {
     input: sql,
     encoding: 'utf8',
     timeout: 120000,
@@ -49,35 +41,6 @@ let paymentA
 let paymentB
 let proofPath
 let acknowledgmentPath
-
-const cleanup = () => {
-  for (const key of ['administrator', 'manager', 'inventory', 'clientA', 'clientB']) {
-    const session = users[key]?.client
-    if (!session) continue
-    session.storage.from('payment-receipts').list().then(({ data }) => {
-      const owned = (data || []).map((item) => item.name).filter((name) =>
-        name.includes(runId) || name.startsWith(`${users[key].id}/`)
-      )
-      if (owned.length) session.storage.from('payment-receipts').remove(owned)
-    }).catch(() => {})
-  }
-
-  const ids = Object.values(users).filter(Boolean).map((u) => `'${u.id}'`).join(',')
-  const emailPatterns = Object.values(roles).map((email) => `'${email}'`).join(',')
-  runPsql(`
-    begin;
-    delete from public.reservation_payment_audit where reservation_id in (
-      select id from public.reservations where event_type like 'PHASE4_%_${runId}'
-    );
-    delete from public.reservation_payments where reservation_id in (
-      select id from public.reservations where event_type like 'PHASE4_%_${runId}'
-    );
-    delete from public.reservations where event_type like 'PHASE4_%_${runId}';
-    ${ids ? `delete from auth.users where id in (${ids});` : ''}
-    delete from auth.users where email in (${emailPatterns});
-    commit;
-  `)
-}
 
 try {
   for (const [key, email] of Object.entries(roles)) {
@@ -319,6 +282,4 @@ try {
 } catch (error) {
   console.error(error instanceof Error ? error.message : 'Unknown verification error')
   process.exitCode = 1
-} finally {
-  cleanup()
 }
