@@ -1,8 +1,10 @@
+
 'use client'
 
 import Link from 'next/link'
-import { usePathname } from 'next/navigation'
+import { usePathname, useRouter } from 'next/navigation'
 import { useState } from 'react'
+import { createClient } from '@/lib/supabase/client'
 
 const navigation = [
   { href: '/administrator', label: 'Overview' },
@@ -14,7 +16,27 @@ const navigation = [
 
 export default function AdministratorShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname()
+  const router = useRouter()
   const [open, setOpen] = useState(false)
+  const [loggingOut, setLoggingOut] = useState(false)
+  const [error, setError] = useState('')
+
+  const handleLogout = async () => {
+    setLoggingOut(true)
+    setError('')
+
+    const supabase = createClient()
+    const { error } = await supabase.auth.signOut()
+
+    if (error) {
+      setError(error.message)
+      setLoggingOut(false)
+      return
+    }
+
+    router.replace('/login')
+    router.refresh()
+  }
 
   return (
     <div className="administrator-shell">
@@ -23,6 +45,7 @@ export default function AdministratorShell({ children }: { children: React.React
           <strong>ROBERTO&apos;S PLACE</strong>
           <span>Administrator</span>
         </Link>
+
         <nav aria-label="Administrator navigation">
           {navigation.map((item) => (
             <Link
@@ -36,7 +59,19 @@ export default function AdministratorShell({ children }: { children: React.React
             </Link>
           ))}
         </nav>
+
         <span className="administrator-signout-disabled">Authenticated session</span>
+
+        {error && <p role="alert" style={{ color: '#9B3E32' }}>{error}</p>}
+
+        <button
+          type="button"
+          className="administrator-nav-link"
+          onClick={handleLogout}
+          disabled={loggingOut}
+        >
+          {loggingOut ? 'Signing out...' : 'Log out'}
+        </button>
       </aside>
 
       <button
