@@ -33,7 +33,7 @@ export default async function ManagerReservationsPage({ searchParams }: { search
                 <td data-label="Reservation"><strong>#{reservation.id}</strong><br /><small>{reservation.package?.name || 'No package'}</small></td>
                 <td data-label="Customer"><strong>{reservation.customer?.full_name || 'Unknown customer'}</strong><br /><small>{reservation.customer?.phone || 'No phone'}</small></td>
                 <td data-label="Event"><strong>{reservation.event_type || 'Event'}</strong><br /><small>{reservation.guest_count} guests</small><br /><small>Food: {Array.isArray(reservation.selected_items) ? reservation.selected_items.join(', ') : 'None'}</small><br /><small>Equipment: {Array.isArray(reservation.equipment) ? reservation.equipment.join(', ') : 'None'}</small></td>
-                <td data-label="Schedule">{reservation.event_date || 'Date TBD'} · {reservation.event_time || 'Time TBD'}<br /><small>Expected end: {reservation.expected_end_time || 'Not confirmed'}</small></td>
+                <td data-label="Schedule">{reservation.event_date || 'Date TBD'} · {reservation.event_time || 'Time TBD'}</td>
                 <td data-label="Payment"><span className="manager-status-badge">{reservation.payment_status}</span><br /><strong>₱{Number(reservation.total).toLocaleString('en-PH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong></td>
                 <td data-label="Decision"><span className="manager-status-badge">{reservation.status}</span><ReservationDecisionForm reservationId={reservation.id} status={reservation.status} eventTime={reservation.event_time} /></td>
               </tr>

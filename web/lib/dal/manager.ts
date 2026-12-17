@@ -52,7 +52,7 @@ export async function getManagerReservations(search = '', status = 'all', page =
   const safePageSize = Number.isSafeInteger(pageSize) && pageSize >= 1 && pageSize <= 100 ? pageSize : 25
   let query = auth.supabase
     .from('reservations')
-    .select('id,user_id,package_id,event_type,event_date,event_time,expected_end_time,guest_count,selected_items,equipment,total,status,payment_status,created_at', { count: 'exact' })
+    .select('id,user_id,package_id,event_type,event_date,event_time,guest_count,selected_items,equipment,total,status,payment_status,created_at', { count: 'exact' })
     .order('created_at', { ascending: false })
     .range((safePage - 1) * safePageSize, safePage * safePageSize - 1)
 
